@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heat-up model: jacket water and product (simulated)</title>
+<style>
+  body { font: 15px/1.4 Calibri, "Segoe UI", Arial, sans-serif; color: #1E2B33; margin: 20px auto; max-width: 1000px; padding: 0 18px; }
+  h1 { font-size: 24px; margin: 0 0 2px; }
+  .sub { color: #5B6B75; margin: 0 0 14px; }
+  .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 26px; margin-bottom: 14px; }
+  .ctl label { display: block; color: #5B6B75; font-size: 13px; }
+  .ctl .row { display: flex; align-items: center; gap: 10px; }
+  .ctl input { flex: 1; accent-color: #D9480F; }
+  .ctl output { min-width: 58px; font-weight: 700; text-align: right; font-size: 17px; }
+  .ctl .hint { font-size: 12px; color: #7A8A94; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 10px; }
+  .card { background: #EEF2F4; border-radius: 8px; padding: 9px 14px; }
+  .card .k { font-size: 13px; color: #5B6B75; }
+  .card .v { font-size: 26px; font-weight: 700; }
+  .legend { display: flex; gap: 24px; flex-wrap: wrap; font-size: 13px; color: #5B6B75; margin: 4px 0 4px; }
+  .sw { display: inline-block; width: 24px; vertical-align: middle; margin-right: 6px; }
+  #wrap { position: relative; height: 430px; }
+  canvas { width: 100%; height: 100%; display: block; }
+  .note { font-size: 12.5px; color: #7A8A94; margin-top: 8px; }
+  button { font: inherit; font-size: 13px; padding: 2px 10px; margin-left: 8px; }
+</style>
+</head>
+<body>
+<h1>Heat-up model: jacket water and product</h1>
+<p class="sub">Backup B9, interactive. Two lumps, each treated as fully stirred; one energy balance each, stepped forward 5 s at a time. <b>Simulated, not measured.</b></p>
+
+<div class="controls">
+  <div class="ctl"><label for="u">Wall U, W/(m²·K)</label>
+    <div class="row"><input type="range" id="u" min="100" max="600" step="10" value="350"><output id="uo"></output></div>
+    <div class="hint">300–400 from the viscosity 0.03 Pa·s; about 160 at 1 Pa·s</div></div>
+  <div class="ctl"><label for="p">Heater power, kW</label>
+    <div class="row"><input type="range" id="p" min="2" max="20" step="1" value="9"><output id="po"></output></div>
+    <div class="hint">9 kW: the heater used (three-phase, 220 V)</div></div>
+  <div class="ctl"><label for="s">Thermostat setting (jacket water), °C</label>
+    <div class="row"><input type="range" id="s" min="60" max="96" step="1" value="90"><output id="so"></output></div>
+    <div class="hint">90 °C: the highest reading on the display. Open water boils at 97.6 °C at the plant.</div></div>
+</div>
+
+<div class="cards">
+  <div class="card"><div class="k" id="k1">Jacket water reaches the setting</div><div class="v" id="m1">–</div></div>
+  <div class="card"><div class="k" id="k2">Product within 3 °C of the setting</div><div class="v" id="m2">–</div></div>
+  <div class="card"><div class="k">Product settles at</div><div class="v" id="m3">–</div></div>
+</div>
+
+<div class="legend">
+  <span><span class="sw" style="border-top:2.5px solid #1C7293"></span>Jacket water (heater and thermostat here)</span>
+  <span><span class="sw" style="border-top:2.5px dashed #D9480F"></span>Product (heated only through the wall)</span>
+  <span>Move the mouse over the chart to read values.<button id="reset" type="button">Reset to the deck's values</button></span>
+</div>
+<div id="wrap"><canvas id="c" role="img" aria-label="Simulated jacket water and product temperatures over four hours"></canvas></div>
+<p class="note">Fixed inputs: jacket water 67 kg (280 kJ/K); product 70 kg (266 kJ/K, specific heat assumed); wetted wall 0.77 m²; losses 13 W/K from the jacket and 5 W/K through the lid; start at 20 °C. The heater runs at full power until the jacket water reaches the setting, then switches on and off. No temperatures were logged in July or August 2026: this is a model, not a measurement.</p>
+
+<script>
+"use strict";
+const CJ = 67 * 4180, CP = 70 * 3800, AW = 0.77, UAJ = 13, UAP = 5, TA = 20, DT = 5, TEND = 4 * 3600, REACHED_K = 3;
+const BLUE = "#1C7293", ORANGE = "#D9480F", INK = "#5B6B75", GRID = "#E3E8EB";
+const X0 = 0, X1 = 4, Y0 = 15, Y1 = 100;
+const $ = id => document.getElementById(id);
+let res = null, hoverT = null;
+
+function sim(U, P, SET) {
+  const ua = U * AW;
+  let tj = TA, tp = TA, jSet = null, pNear = null;
+  const ts = [0], js = [tj], ps = [tp];
+  for (let i = 1; i * DT <= TEND; i++) {
+    const heat = tj < SET ? P : 0, q = ua * (tj - tp);
+    tj += (heat - q - UAJ * (tj - TA)) * DT / CJ;
+    tp += (q - UAP * (tp - TA)) * DT / CP;
+    const t = i * DT;
+    if (jSet === null && tj >= SET) jSet = t;
+    if (pNear === null && tp >= SET - REACHED_K) pNear = t;
+    if (t % 60 === 0) { ts.push(t / 3600); js.push(tj); ps.push(tp); }
+  }
+  return { ts, js, ps, jSet, pNear, eq: (ua * SET + UAP * TA) / (ua + UAP), SET };
+}
+
+function fmt(s) {
+  if (s === null) return "not in 4 h";
+  const m = Math.round(s / 60);
+  return m < 90 ? m + " min" : (s / 3600).toFixed(2) + " h (" + m + " min)";
+}
+
+function draw() {
+  const cv = $("c"), ctx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const L = 50, R = 14, T = 10, B = 46, pw = W - L - R, ph = H - T - B;
+  const px = x => L + (x - X0) / (X1 - X0) * pw, py = y => T + ph - (y - Y0) / (Y1 - Y0) * ph;
+  ctx.font = '13px Calibri, "Segoe UI", Arial, sans-serif';
+  ctx.lineWidth = 1; ctx.strokeStyle = GRID; ctx.fillStyle = INK;
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (let y = 20; y <= 100; y += 10) {
+    ctx.beginPath(); ctx.moveTo(L, py(y)); ctx.lineTo(L + pw, py(y)); ctx.stroke();
+    ctx.fillText(String(y), L - 7, py(y));
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (let x = 0; x <= 4.001; x += 0.5) ctx.fillText(x.toFixed(1), px(x), T + ph + 6);
+  ctx.fillText("Hours from a 20 °C start", L + pw / 2, T + ph + 25);
+  ctx.save(); ctx.translate(13, T + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textBaseline = "middle";
+  ctx.fillText("Temperature, simulated (°C)", 0, 0); ctx.restore();
+  ctx.strokeStyle = INK; ctx.beginPath(); ctx.moveTo(L, T); ctx.lineTo(L, T + ph); ctx.lineTo(L + pw, T + ph); ctx.stroke();
+  if (!res) return;
+  ctx.fillStyle = "rgba(217,72,15,0.07)";
+  ctx.fillRect(L, py(res.SET), pw, py(res.SET - REACHED_K) - py(res.SET));
+  const line = (ys, color, dash) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.setLineDash(dash); ctx.beginPath();
+    res.ts.forEach((x, i) => { const X = px(x), Y = py(Math.min(ys[i], Y1)); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  line(res.js, BLUE, []); line(res.ps, ORANGE, [8, 5]);
+  const dot = (t, y, c) => { if (t === null) return; ctx.fillStyle = c; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(px(t / 3600), py(y), 5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); };
+  dot(res.jSet, res.SET, BLUE); dot(res.pNear, res.SET - REACHED_K, ORANGE);
+  if (hoverT !== null) {
+    const i = Math.max(0, Math.min(res.ts.length - 1, Math.round(hoverT * 60)));
+    const X = px(res.ts[i]);
+    ctx.strokeStyle = "#9AA7AF"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X, T); ctx.lineTo(X, T + ph); ctx.stroke();
+    const lines = ["t = " + res.ts[i].toFixed(2) + " h", "Jacket " + res.js[i].toFixed(1) + " °C", "Product " + res.ps[i].toFixed(1) + " °C"];
+    ctx.font = '13px Calibri, "Segoe UI", Arial, sans-serif';
+    const bw = 128, bh = 60, bx = X + 10 + bw > L + pw ? X - 10 - bw : X + 10, by = T + ph - bh - 12;
+    ctx.fillStyle = "rgba(255,255,255,0.94)"; ctx.strokeStyle = "#C9D2D8"; ctx.fillRect(bx, by, bw, bh); ctx.strokeRect(bx, by, bw, bh);
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+    [INK, BLUE, ORANGE].forEach((c, k) => { ctx.fillStyle = c; ctx.fillText(lines[k], bx + 9, by + 7 + 16 * k); });
+  }
+}
+
+function update() {
+  const U = +$("u").value, P = +$("p").value * 1000, S = +$("s").value;
+  $("uo").textContent = U; $("po").textContent = P / 1000; $("so").textContent = S + " °C";
+  res = sim(U, P, S);
+  $("k1").textContent = "Jacket water reaches " + S + " °C";
+  $("k2").textContent = "Product reaches " + (S - REACHED_K) + " °C (within 3 °C)";
+  $("m1").textContent = fmt(res.jSet); $("m2").textContent = fmt(res.pNear); $("m3").textContent = res.eq.toFixed(1) + " °C";
+  draw();
+}
+
+["u", "p", "s"].forEach(id => $(id).addEventListener("input", update));
+$("reset").addEventListener("click", () => { $("u").value = 350; $("p").value = 9; $("s").value = 90; update(); });
+$("c").addEventListener("mousemove", e => {
+  const r = $("c").getBoundingClientRect(), L = 50, R = 14, x = e.clientX - r.left;
+  const t = (x - L) / (r.width - L - R) * (X1 - X0) + X0;
+  hoverT = t >= X0 && t <= X1 ? t : null; draw();
+});
+$("c").addEventListener("mouseleave", () => { hoverT = null; draw(); });
+window.addEventListener("resize", draw);
+update();
+</script>
+</body>
+</html>
